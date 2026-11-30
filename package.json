@@ -1,24 +1,27 @@
 {
   "name": "deploy-with-kustomize-action",
   "version": "1.0.0",
-  "description": "",
+  "description": "Build a kustomize overlay and deploy it with kubectl",
   "main": "dist/index.js",
   "author": "",
   "license": "MIT",
   "scripts": {
-    "build": "ncc build ./src/run.ts",
-    "test": "echo \"Error: no test specified\" && exit 1"
+    "build": "ncc build src/run.ts -o dist --no-cache",
+    "test": "tsc && node --test 'src/**/*.test.ts'"
   },
   "dependencies": {
-    "@actions/core": "^1.10.1",
-    "@actions/exec": "^1.1.1",
-    "@actions/io": "^1.0.0",
-    "@actions/tool-cache": "2.0.1",
-    "yaml": "^2.4.1"
+    "@actions/core": "^3.0.1",
+    "@actions/exec": "^3.0.0",
+    "@actions/tool-cache": "^4.0.0",
+    "yaml": "^2.9.1"
+  },
+  "type": "module",
+  "engines": {
+    "node": ">=24"
   },
   "devDependencies": {
-    "@types/node": "^20.12.5",
-    "@zeit/ncc": "^0.22.3",
-    "typescript": "^5.4.4"
+    "@types/node": "^24.19.4",
+    "@vercel/ncc": "^0.45.0",
+    "typescript": "^6.0.3"
   }
 }

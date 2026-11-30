@@ -16,6 +16,7 @@ inputs:
   monitoring:
     description: 'Enables kubectl rollout checks on all Deployments, stateful-sets and daemons within the compiled manifest'
     required: false
+    default: 'false'
   kustomize:
     description: 'The version of kustomize to use'
     required: true
@@ -28,6 +29,9 @@ inputs:
     description: 'Add suffix to all resources'
     required: false
     default: ''
+outputs:
+  manifest:
+    description: 'Path to the rendered manifest that was applied (in RUNNER_TEMP)'
 runs:
-  using: 'node20'
+  using: 'node24'
   main: 'dist/index.js'
