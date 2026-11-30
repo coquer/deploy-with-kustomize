@@ -1,107 +1,38 @@
-import * as core from '@actions/core'
-import * as exec from '@actions/exec'
+import * as core from '@actions/core';
+import * as exec from '@actions/exec';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
 import YAML from 'yaml';
-import fs from 'fs'
-import { setupKustomize } from './kustomize'
-import { setupKubectl } from './kubectl'
+import {imageEdits, rolloutArgs} from './lib';
+import {setupKubectl, setupKustomize} from './tools';
 
-async function run() {
-  const registry = core.getInput("registry", { required: true })
-  const imageInputs = core.getInput("images", { required: true })
-  const overlay = core.getInput("overlay", { required: true })
-  const monitoring = core.getInput("monitoring")
-  const namesuffix = core.getInput("namesuffix")
+async function run(): Promise<void> {
+  const overlay = core.getInput('overlay', {required: true});
+  const registry = core.getInput('registry');
+  const images = core.getInput('images');
+  const nameSuffix = core.getInput('namesuffix');
+  const monitoring = core.getBooleanInput('monitoring');
 
-  await setupKustomize(core.getInput('kustomize'))
-  await setupKubectl(core.getInput('kubectl'))
+  await setupKustomize(core.getInput('kustomize', {required: true}));
+  await setupKubectl(core.getInput('kubectl', {required: true}));
 
-  await setImages(registry, imageInputs, overlay)
-  if (namesuffix) {
-    await setNameSuffix(namesuffix, overlay)
-  }
-  await deploy()
+  const kustomize = (args: string[]) => exec.exec('kustomize', args, {cwd: overlay});
 
-  if (monitoring === "true") {
-    await monitorDeployment()
-  }
-}
+  for (const args of imageEdits(registry, images)) await kustomize(args);
+  if (nameSuffix) await kustomize(['edit', 'set', 'namesuffix', '--', `-${nameSuffix}`]);
 
-const setImages = async (registry, imageInputs, overlay) => {
-  const images = imageInputs.split("\n")
-  for (const image of images) {
-    const imageAndVersion = image.split(":")
-    const img = imageAndVersion[0]
-    const latest = `${registry}/${img}:latest`
-    const current = `${registry}/${image}`
+  // Rendered manifests can contain generated Secrets: keep them out of the workspace.
+  const manifest = path.join(process.env.RUNNER_TEMP || os.tmpdir(), 'resources.yaml');
+  await kustomize(['build', '-o', manifest]);
+  core.setOutput('manifest', manifest);
 
-    await runKustomize(overlay, ["edit", "set", "image", `${latest}=${current}`])
+  await exec.exec('kubectl', ['apply', '-f', manifest]);
+
+  if (monitoring) {
+    const docs = YAML.parseAllDocuments(await fs.promises.readFile(manifest, 'utf8')).map((d) => d.toJSON());
+    for (const args of rolloutArgs(docs)) await exec.exec('kubectl', args);
   }
 }
 
-const setNameSuffix = async (nameSuffix, overlay) => {
-  await runKustomize(overlay, ["edit", "set", "namesuffix", "--", `-${nameSuffix}`])
-}
-
-const deploy = async () => {
-  const overlay = core.getInput("overlay");
-  const resourceLocation = `${process.cwd()}/resources.yaml`
-
-  await runKustomize(overlay, ["-o", resourceLocation, "build"])
-  await execHelper("kubectl", ["apply", "-f", resourceLocation])
-}
-
-const runKustomize = async (overlay, args) => {
-  await execHelper("kustomize", args, {
-    cwd: overlay
-  })
-}
-
-const monitorDeployment = async () => {
-  const resourceLocation = `${process.cwd()}/resources.yaml`
-
-  const file = fs.readFileSync(resourceLocation)
-  const manifests = YAML.parseAllDocuments(file.toString('utf8'))
-  const deployments = manifests
-    .map(x => x.toJSON())
-    .filter((x: any) => x.kind === "Deployment" || x.kind === "StatefulSet" || x.kind === "DaemonSet") as any[];
-
-  for (const deployment of deployments) {
-    await execHelper("kubectl", [
-      "rollout",
-      "status",
-      "-n",
-      deployment.metadata.namespace,
-      "--timeout",
-      "600s",
-      `${deployment.kind}/${deployment.metadata.name}`
-    ])
-  }
-}
-
-
-const execHelper = async (tool, args: string[], options: exec.ExecOptions = {}) => {
-  let stdout = ""
-  let stderr = ""
-
-  const opts = {
-    ...options,
-    listeners: {
-      stdout: (data) => {
-        stdout += data.toString()
-      },
-      stderr: (data) => {
-        stderr += data.toString()
-      }
-    }
-  }
-
-  const exitCode = await exec.exec(tool, args, opts)
-  if (exitCode != 0) {
-    const errMsg = `${tool} exited with code: ${exitCode} \n ${stderr}`
-    throw Error(errMsg)
-  }
-
-  return exitCode
-}
-
-run().catch(core.setFailed)
+run().catch((error) => core.setFailed(error instanceof Error ? error.message : String(error)));
